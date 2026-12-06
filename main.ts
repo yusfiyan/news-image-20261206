@@ -1,8 +1,8 @@
-// The World in One Day — Sunday 6 December 2026
-// make.fun news-image-20261206 entry.
-// Node 22 stdlib only. No network, no randomness, no Date.
-// Renders a one-page newspaper front page to a 1024x1024 PNG.
-
+// THE WORLD IN ONE DAY - Sunday 6 December 2026
+// A one-page newspaper front page, drawn pixel by pixel.
+// Node 22 standard library only: no network, no randomness, no clock.
+// Writes exactly one 1024x1024 PNG to $MAKEFUN_OUTPUT_DIR/entry.png.
+// Two runs produce byte-identical output.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
@@ -11,391 +11,405 @@ const W = 1024;
 const H = 1024;
 
 type RGB = [number, number, number];
-const PAPER: RGB = [248, 244, 233];
-const INK: RGB = [20, 20, 20];
-const RED: RGB = [163, 22, 33];
-const NAVY: RGB = [19, 34, 56];
-const NAVY_DARK: RGB = [12, 22, 38];
-const GOLD: RGB = [201, 162, 39];
-const GREY: RGB = [96, 92, 82];
+const PAPER: RGB = [250, 246, 236];
+const INK: RGB = [24, 24, 24];
+const NAVY: RGB = [18, 38, 74];
+const RED: RGB = [178, 34, 28];
+const GOLD: RGB = [176, 124, 32];
+const SKY: RGB = [233, 238, 243];
+const STEEL: RGB = [47, 107, 143];
+const STEEL2: RGB = [62, 124, 166];
 const WHITE: RGB = [255, 255, 255];
-const RULE: RGB = [180, 174, 160];
+const GREY: RGB = [96, 96, 90];
 
-// ---------------------------------------------------------------- canvas
+const px = new Uint8Array(W * H * 3);
 
-const canvas = new Uint8Array(W * H * 3);
-
-function fillPaper(): void {
+function fill(c: RGB): void {
   for (let i = 0; i < W * H; i++) {
-    canvas[i * 3] = PAPER[0];
-    canvas[i * 3 + 1] = PAPER[1];
-    canvas[i * 3 + 2] = PAPER[2];
+    px[i * 3] = c[0];
+    px[i * 3 + 1] = c[1];
+    px[i * 3 + 2] = c[2];
   }
 }
 
-function setPixel(x: number, y: number, c: RGB): void {
-  if (x < 0 || x >= W || y < 0 || y >= H) return;
+function setPx(x: number, y: number, c: RGB): void {
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
   const i = (y * W + x) * 3;
-  canvas[i] = c[0];
-  canvas[i + 1] = c[1];
-  canvas[i + 2] = c[2];
+  px[i] = c[0];
+  px[i + 1] = c[1];
+  px[i + 2] = c[2];
 }
 
-function fillRect(x: number, y: number, w: number, h: number, c: RGB): void {
-  const x0 = Math.max(0, x);
-  const y0 = Math.max(0, y);
-  const x1 = Math.min(W, x + w);
-  const y1 = Math.min(H, y + h);
-  for (let yy = y0; yy < y1; yy++) {
-    for (let xx = x0; xx < x1; xx++) {
-      const i = (yy * W + xx) * 3;
-      canvas[i] = c[0];
-      canvas[i + 1] = c[1];
-      canvas[i + 2] = c[2];
+function rect(x: number, y: number, w: number, h: number, c: RGB): void {
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) setPx(xx, yy, c);
+  }
+}
+
+function hline(x: number, y: number, w: number, t: number, c: RGB): void {
+  rect(x, y, w, t, c);
+}
+
+function vline(x: number, y: number, h: number, t: number, c: RGB): void {
+  rect(x, y, t, h, c);
+}
+
+function line(x0: number, y0: number, x1: number, y1: number, c: RGB): void {
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+  let x = x0;
+  let y = y0;
+  for (;;) {
+    setPx(x, y, c);
+    if (x === x1 && y === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y += sy;
     }
   }
 }
 
-function fillCircle(cx: number, cy: number, r: number, c: RGB): void {
-  for (let dy = -r; dy <= r; dy++) {
-    const dx = Math.floor(Math.sqrt(r * r - dy * dy));
-    fillRect(cx - dx, cy + dy, dx * 2 + 1, 1, c);
+function disc(cx: number, cy: number, r: number, c: RGB): void {
+  for (let y = -r; y <= r; y++) {
+    const half = Math.floor(Math.sqrt(r * r - y * y));
+    for (let x = -half; x <= half; x++) setPx(cx + x, cy + y, c);
   }
 }
 
-// ---------------------------------------------------------------- 5x7 font
-// Each glyph is 7 rows of 5 cells; '#' is ink, '.' is blank.
+function discClip(cx: number, cy: number, r: number, c: RGB, x0: number, y0: number, x1: number, y1: number): void {
+  for (let y = -r; y <= r; y++) {
+    const half = Math.floor(Math.sqrt(r * r - y * y));
+    for (let x = -half; x <= half; x++) {
+      const xx = cx + x;
+      const yy = cy + y;
+      if (xx >= x0 && xx <= x1 && yy >= y0 && yy <= y1) setPx(xx, yy, c);
+    }
+  }
+}
 
+function circle(cx: number, cy: number, r: number, c: RGB): void {
+  for (let a = 0; a < 360; a += 1) {
+    const t = (a * Math.PI) / 180;
+    setPx(Math.round(cx + r * Math.cos(t)), Math.round(cy + r * Math.sin(t)), c);
+  }
+}
+
+function dashedLine(x0: number, y0: number, x1: number, y1: number, c: RGB): void {
+  const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+  for (let i = 0; i <= steps; i++) {
+    if (Math.floor(i / 6) % 2 === 0) {
+      const x = Math.round(x0 + ((x1 - x0) * i) / steps);
+      const y = Math.round(y0 + ((y1 - y0) * i) / steps);
+      setPx(x, y, c);
+    }
+  }
+}
+
+function dashedEllipse(cx: number, cy: number, rx: number, ry: number, c: RGB): void {
+  let px0 = -1;
+  let py0 = -1;
+  for (let a = 0; a <= 360; a += 2) {
+    const t = (a * Math.PI) / 180;
+    const x = Math.round(cx + rx * Math.cos(t));
+    const y = Math.round(cy + ry * Math.sin(t));
+    if (px0 >= 0 && Math.floor(a / 12) % 2 === 0) line(px0, py0, x, y, c);
+    px0 = x;
+    py0 = y;
+  }
+}
+
+function star(cx: number, cy: number, r1: number, r2: number, c: RGB): void {
+  for (let a = 0; a < 360; a += 15) {
+    const t = (a * Math.PI) / 180;
+    const r = a % 30 === 0 ? r2 : r1;
+    line(cx, cy, Math.round(cx + r * Math.cos(t)), Math.round(cy + r * Math.sin(t)), c);
+  }
+  disc(cx, cy, 4, c);
+}
+
+// ---- 5x7 bitmap font, one row per string, "1" = ink ----
 const FONT: Record<string, string[]> = {
-  " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
-  A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
-  B: ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
-  C: [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
-  D: ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
-  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
-  F: ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
-  G: [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
-  H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
-  I: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
-  J: ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
-  K: ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
-  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
-  M: ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
-  N: ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"],
-  O: [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-  P: ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
-  Q: [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
-  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
-  S: [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
-  T: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
-  U: ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-  V: ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
-  W: ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
-  X: ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
-  Y: ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
-  Z: ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
-  "0": [".###.", "#..##", "#.#.#", "##..#", "#...#", "#...#", ".###."],
-  "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
-  "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
-  "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
-  "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
-  "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
-  "6": [".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."],
-  "7": ["#####", "....#", "...#.", "..#..", "..#..", "..#..", "..#.."],
-  "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
-  "9": [".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."],
-  ".": [".....", ".....", ".....", ".....", ".....", ".##..", ".##.."],
-  ",": [".....", ".....", ".....", ".....", ".##..", ".##..", ".#..."],
-  ":": [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."],
-  ";": [".....", ".##..", ".##..", ".....", ".##..", ".##..", ".#..."],
-  "'": ["..#..", "..#..", ".#...", ".....", ".....", ".....", "....."],
-  "-": [".....", ".....", ".....", ".###.", ".....", ".....", "....."],
-  "!": ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."],
-  "?": [".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."],
-  "/": ["....#", "....#", "...#.", "..#..", ".#...", "#....", "#...."],
-  "(": ["...##", "..#..", ".#...", ".#...", ".#...", "..#..", "...##"],
-  ")": ["##...", "..#..", "...#.", "...#.", "...#.", "..#..", "##..."],
-  $: ["..#..", ".####", "#.#..", ".###.", "..#.#", "####.", "..#.."],
-  "%": ["##..#", "##.#.", "...#.", "..#..", ".#...", "#.##.", "#..##"],
-  "&": [".##..", "#..#.", "#..#.", ".#...", "#.#.#", "#..#.", ".##.#"],
-  "+": [".....", "..#..", "..#..", ".###.", "..#..", "..#..", "....."],
-  "=": [".....", ".....", ".###.", ".....", ".###.", ".....", "....."],
-  '"': [".#.#.", ".#.#.", ".....", ".....", ".....", ".....", "....."],
-  "•": [".....", ".....", ".##..", ".##..", ".....", ".....", "....."],
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  C: ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+  G: ["01111", "10000", "10000", "10111", "10001", "10001", "01110"],
+  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  I: ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+  J: ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+  W: ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+  "0": ["01110", "10011", "10101", "11001", "10001", "10001", "01110"],
+  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+  "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+  "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+  "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+  "6": ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
+  "7": ["11111", "00001", "00010", "00100", "00100", "00100", "00100"],
+  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+  "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+  ",": ["00000", "00000", "00000", "00000", "01100", "01100", "01000"],
+  ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
+  ";": ["00000", "01100", "01100", "00000", "01100", "01100", "01000"],
+  "!": ["00100", "00100", "00100", "00100", "00100", "00000", "00100"],
+  "?": ["01110", "10001", "00001", "00010", "00100", "00000", "00100"],
+  "-": ["00000", "00000", "00000", "01110", "00000", "00000", "00000"],
+  "·": ["00000", "00000", "01100", "01100", "00000", "00000", "00000"],
+  "/": ["00001", "00001", "00010", "00100", "01000", "10000", "10000"],
+  "(": ["00010", "00100", "00100", "00100", "00100", "00100", "00010"],
+  ")": ["01000", "00100", "00100", "00100", "00100", "00100", "01000"],
+  "%": ["11001", "11010", "00010", "00100", "01000", "10110", "10011"],
+  "$": ["00100", "01111", "10100", "01110", "00101", "11110", "00100"],
+  "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
+  "=": ["00000", "00000", "11111", "00000", "11111", "00000", "00000"],
+  "'": ["00100", "00100", "00100", "00000", "00000", "00000", "00000"],
+  '"': ["01010", "01010", "01010", "00000", "00000", "00000", "00000"],
+  "&": ["01100", "10010", "10100", "01000", "10101", "10010", "01101"],
 };
 
-function normaliseChar(ch: string): string {
-  if (ch === "—" || ch === "–") return "-";
-  if (ch === "·") return "•";
-  if (ch === "’" || ch === "‘") return "'";
-  if (ch === "“" || ch === "”") return '"';
-  if (ch === "…") return ".";
-  const up = ch.toUpperCase();
-  return FONT[up] ? up : " ";
+function textWidth(s: string, sc: number): number {
+  let w = 0;
+  for (const _ch of s) w += 6 * sc;
+  return w - sc;
 }
 
-function drawChar(ch: string, x: number, y: number, scale: number, c: RGB): void {
-  const glyph = FONT[normaliseChar(ch)];
-  if (!glyph) return;
-  for (let row = 0; row < 7; row++) {
+function drawChar(x: number, y: number, ch: string, sc: number, c: RGB): void {
+  const g = FONT[ch] ?? FONT[" "];
+  for (let r = 0; r < 7; r++) {
+    const row = g[r];
     for (let col = 0; col < 5; col++) {
-      if (glyph[row][col] === "#") {
-        fillRect(x + col * scale, y + row * scale, scale, scale, c);
-      }
+      if (row[col] === "1") rect(x + col * sc, y + r * sc, sc, sc, c);
     }
   }
 }
 
-function textWidth(s: string, scale: number): number {
-  const chars = [...s];
-  if (chars.length === 0) return 0;
-  return chars.length * 6 * scale - scale;
-}
-
-function drawText(
-  s: string,
-  x: number,
-  y: number,
-  scale: number,
-  c: RGB,
-  align: "left" | "center" = "left",
-): void {
-  let startX = x;
-  if (align === "center") startX = x - Math.floor(textWidth(s, scale) / 2);
-  let cx = startX;
-  for (const ch of s) {
-    drawChar(ch, cx, y, scale, c);
-    cx += 6 * scale;
+function drawText(x: number, y: number, s: string, sc: number, c: RGB): void {
+  let cx = x;
+  for (const ch of s.toUpperCase()) {
+    drawChar(cx, y, ch, sc, c);
+    cx += 6 * sc;
   }
 }
 
-function wrapText(s: string, maxWidth: number, scale: number): string[] {
+function drawTextC(x: number, y: number, s: string, sc: number, c: RGB): void {
+  drawText(x - Math.floor(textWidth(s, sc) / 2), y, s, sc, c);
+}
+
+function wrap(s: string, maxW: number, sc: number): string[] {
   const words = s.split(" ");
   const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const trial = line === "" ? word : line + " " + word;
-    if (textWidth(trial, scale) <= maxWidth || line === "") {
-      line = trial;
+  let cur = "";
+  for (const w of words) {
+    const t = cur ? cur + " " + w : w;
+    if (textWidth(t, sc) <= maxW) {
+      cur = t;
     } else {
-      lines.push(line);
-      line = word;
+      if (cur) lines.push(cur);
+      cur = w;
     }
   }
-  if (line !== "") lines.push(line);
+  if (cur) lines.push(cur);
   return lines;
 }
 
-function drawParagraph(
-  s: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  scale: number,
-  c: RGB,
-  lineHeight: number,
-): number {
-  const lines = wrapText(s, maxWidth, scale);
-  lines.forEach((line, i) => drawText(line, x, y + i * lineHeight, scale, c));
-  return y + lines.length * lineHeight;
-}
-
-// ---------------------------------------------------------------- PNG encode
-
+// ---- hand-rolled PNG encoder (8-bit RGB, filter 0) ----
 const CRC_TABLE: number[] = (() => {
-  const table: number[] = [];
+  const t: number[] = [];
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
+    t[n] = c >>> 0;
   }
-  return table;
+  return t;
 })();
 
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  }
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function pngChunk(type: string, data: Buffer): Buffer {
-  const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  out.write(type, 4, "ascii");
-  data.copy(out, 8);
-  out.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "ascii"), data])), 8 + data.length);
-  return out;
+function chunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(td), 0);
+  return Buffer.concat([len, td, crc]);
 }
 
 function encodePNG(): Buffer {
   const raw = Buffer.alloc(H * (1 + W * 3));
   for (let y = 0; y < H; y++) {
     raw[y * (1 + W * 3)] = 0;
-    raw.set(canvas.subarray(y * W * 3, (y + 1) * W * 3), y * (1 + W * 3) + 1);
+    raw.set(px.subarray(y * W * 3, (y + 1) * W * 3), y * (1 + W * 3) + 1);
   }
   const idat = zlib.deflateSync(raw, { level: 9 });
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(W, 0);
   ihdr.writeUInt32BE(H, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // colour type: truecolour RGB
+  ihdr[8] = 8;
+  ihdr[9] = 2;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  return Buffer.concat([
-    sig,
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", idat),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]);
 }
 
-// ---------------------------------------------------------------- page layout
+// ---- the seven stories of Sunday 6 December 2026 ----
+const LEAD_HEAD = "CHINA'S SATELLITE SHOT";
+const LEAD_BODY =
+  "Reuters reports China tested a satellite-based missile interception in late October, firing a projectile from a satellite in orbit.";
 
-const MARGIN = 28;
-const CONTENT_W = W - MARGIN * 2; // 968
-
-function drawMasthead(): void {
-  drawText("THE WORLD IN ONE DAY", 512, 32, 6, INK, "center");
-  fillRect(MARGIN, 88, CONTENT_W, 3, INK);
-  fillRect(MARGIN, 94, CONTENT_W, 1, INK);
-  drawText("SUNDAY 6 DECEMBER 2026", 512, 106, 3, RED, "center");
-  drawText("SEVEN STORIES FROM AROUND THE WORLD", 512, 134, 2, GREY, "center");
-}
-
-function drawLead(): void {
-  const y = 160;
-  // Kicker
-  fillRect(MARGIN, y + 2, 9, 9, RED);
-  drawText("LEAD STORY", MARGIN + 15, y, 2, RED);
-  // Headline, two lines — large enough to read at ~300px
-  drawText("FIRING SQUAD", MARGIN, y + 34, 6, INK);
-  drawText("AT FORT HOOD", MARGIN, y + 84, 6, INK);
-  // Body
-  drawParagraph(
-    "US military executes Fort Hood shooter Nidal Hasan by firing squad. " +
-      "The first US military execution by firing squad since 1961.",
-    MARGIN,
-    y + 140,
-    560,
-    2,
-    INK,
-    18,
-  );
-  // Fact line
-  fillRect(MARGIN, y + 246, 568, 1, RULE);
-  drawText("REPORTED ON 6 DECEMBER 2026", MARGIN, y + 258, 2, GREY);
-  // Pull stat — fills the lead column down to the divider
-  drawText("FIRST SINCE 1961", MARGIN, y + 292, 4, RED);
-
-  // Illustration: dawn over Fort Hood — sun, horizon, five posts.
-  const px = 624;
-  const py = 160;
-  const pw = 372;
-  const ph = 320;
-  fillRect(px, py, pw, ph, NAVY);
-  // Stars (fixed positions, no randomness)
-  const stars: [number, number][] = [
-    [656, 186], [700, 208], [946, 182], [912, 226], [684, 258],
-    [968, 240], [646, 300], [928, 292],
-  ];
-  for (const [sx, sy] of stars) fillRect(sx, sy, 3, 3, WHITE);
-  // Sun — fully clear of the horizon, a dawn disc
-  fillCircle(810, 278, 52, GOLD);
-  fillCircle(810, 278, 40, [224, 186, 74]);
-  // Horizon + ground
-  fillRect(px + 16, 344, pw - 32, 4, GOLD);
-  fillRect(px, 348, pw, ph - 188, NAVY_DARK);
-  // Five posts
-  const postX = [668, 724, 780, 836, 892];
-  for (const bx of postX) fillRect(bx, 360, 12, 88, WHITE);
-  // Caption
-  drawText("FORT HOOD, TEXAS", 810, 456, 2, WHITE, "center");
-}
-
-interface Brief {
-  kicker: string;
-  body: string;
-}
-
-const BRIEFS: Brief[] = [
+const BRIEFS: { h: string; b: string }[] = [
   {
-    kicker: "CHINA'S SATELLITE SHOT",
-    body: "Reuters: China tested a satellite-based missile interception in late October, firing a projectile from orbit.",
+    h: "FIRING SQUAD AT FORT HOOD",
+    b: "US military executes Fort Hood shooter Nidal Hasan by firing squad, the first since 1961.",
   },
   {
-    kicker: "EIGHT DEAD AT PAKISTAN MINE",
-    body: "Militants attack a Barrick gold mine in Balochistan; eight killed, including three foreign nationals. Hostages slain.",
+    h: "EIGHT DEAD AT PAKISTAN MINE",
+    b: "Militants attack a Barrick gold mine in Balochistan; eight killed, three of them foreign nationals.",
   },
   {
-    kicker: "TUNNEL FIRE KILLS 26",
-    body: "A blaze in an expressway tunnel in eastern China kills 26 people.",
+    h: "TUNNEL FIRE KILLS 26",
+    b: "A blaze in an expressway tunnel in eastern China kills 26 people.",
   },
   {
-    kicker: "BITCOIN BELOW $42,000",
-    body: "Bitcoin falls below $42,000 for the first time in three years.",
+    h: "BITCOIN BELOW $42,000",
+    b: "Bitcoin falls below $42,000 for the first time in three years.",
   },
   {
-    kicker: "600,000 RUSSIANS KILLED",
-    body: "The UK spy chief says over 600,000 Russian troops have been killed in Ukraine, and accuses Russia of sabotage, assassinations and cyber attacks.",
+    h: "600,000 RUSSIANS KILLED",
+    b: "UK spy chief: over 600,000 Russian troops killed in Ukraine; Russia accused of sabotage and cyber attacks.",
   },
   {
-    kicker: "HOUTHIS THREATEN RIYADH",
-    body: "The Saudi-led coalition launches a response as Houthis threaten Riyadh and claim strikes on Jeddah port.",
+    h: "HOUTHIS THREATEN RIYADH",
+    b: "Saudi-led coalition responds as Houthis threaten Riyadh and claim strikes on Jeddah port.",
   },
 ];
 
-function drawBriefs(): void {
-  const colX = [MARGIN, 520];
-  const colW = 476;
-  const rowY = [514, 642, 770];
-  for (let i = 0; i < BRIEFS.length; i++) {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
-    const x = colX[col];
-    const y = rowY[row];
-    fillRect(x, y + 2, 9, 9, RED);
-    drawText(BRIEFS[i].kicker, x + 15, y, 2, RED);
-    drawParagraph(BRIEFS[i].body, x, y + 22, colW, 2, INK, 18);
+function drawLeadDiagram(): void {
+  // Orbital-diagram panel: x 616..988, y 168..448.
+  rect(616, 168, 372, 280, SKY);
+  hline(616, 168, 372, 3, NAVY);
+  hline(616, 445, 372, 3, NAVY);
+  vline(616, 168, 280, 3, NAVY);
+  vline(985, 168, 280, 3, NAVY);
+  // Earth: big disc rising from below the panel, clipped to the panel.
+  discClip(802, 598, 200, STEEL, 619, 171, 985, 445);
+  discClip(802, 598, 168, STEEL2, 619, 171, 985, 445);
+  drawText(772, 424, "EARTH", 2, WHITE);
+  // Dashed orbit ellipse.
+  dashedEllipse(802, 300, 150, 86, NAVY);
+  drawText(648, 396, "ORBIT", 2, GREY);
+  // Intercept burst on the orbit, upper left.
+  circle(739, 222, 26, GOLD);
+  star(739, 222, 8, 20, RED);
+  drawText(700, 180, "INTERCEPT", 2, RED);
+  // Satellite on the orbit, upper right, with a dashed path to the burst.
+  dashedLine(925, 251, 739, 222, RED);
+  rect(890, 248, 20, 6, GOLD);
+  rect(912, 245, 26, 12, NAVY);
+  rect(940, 248, 20, 6, GOLD);
+  drawText(856, 272, "SATELLITE", 2, NAVY);
+}
+
+function draw(): void {
+  fill(PAPER);
+
+  // ---- masthead ----
+  drawTextC(512, 28, "THE WORLD IN ONE DAY", 7, NAVY);
+  hline(36, 96, 952, 5, NAVY);
+  drawTextC(512, 110, "SUNDAY 6 DECEMBER 2026", 4, RED);
+  hline(36, 150, 952, 2, NAVY);
+
+  // ---- lead story, left column ----
+  drawText(36, 172, "LEAD STORY", 2, RED);
+  rect(470, 168, 122, 24, RED);
+  drawText(490, 173, "REUTERS", 2, WHITE);
+  const head = wrap(LEAD_HEAD, 556, 5);
+  let hy = 196;
+  for (const ln of head) {
+    drawText(36, hy, ln, 5, NAVY);
+    hy += 41;
   }
-  // Dividers
-  fillRect(508, 514, 2, 368, RULE);
-  fillRect(MARGIN, 634, CONTENT_W, 1, RULE);
-  fillRect(MARGIN, 762, CONTENT_W, 1, RULE);
+  const body = wrap(LEAD_BODY, 556, 3);
+  let by = hy + 16;
+  for (const ln of body) {
+    drawText(36, by, ln, 3, INK);
+    by += 28;
+  }
+
+  // ---- lead illustration, right column ----
+  drawLeadDiagram();
+
+  // ---- divider ----
+  hline(36, 466, 952, 2, NAVY);
+
+  // ---- six briefs, two columns x three rows ----
+  const cols = [36, 528];
+  const rows = [484, 618, 752];
+  BRIEFS.forEach((bf, i) => {
+    const x = cols[i % 2];
+    const y = rows[Math.floor(i / 2)];
+    hline(x, y, 44, 4, RED);
+    const hl = wrap(bf.h, 460, 3);
+    let yy = y + 12;
+    for (const ln of hl) {
+      drawText(x, yy, ln, 3, NAVY);
+      yy += 27;
+    }
+    const bl = wrap(bf.b, 460, 2);
+    yy += 8;
+    for (const ln of bl) {
+      drawText(x, yy, ln, 2, INK);
+      yy += 16;
+    }
+  });
+
+  // ---- the day in numbers ----
+  hline(36, 884, 952, 2, NAVY);
+  rect(0, 896, 1024, 100, NAVY);
+  drawTextC(512, 908, "THE DAY IN NUMBERS", 2, GOLD);
+  drawTextC(512, 934, "26 DEAD · 8 DEAD · $42,000", 3, WHITE);
+  drawTextC(512, 964, "600,000 · FIRST SINCE 1961", 3, WHITE);
 }
 
-function drawBottomStrip(): void {
-  fillRect(MARGIN, 912, CONTENT_W, 72, NAVY);
-  drawText("THE DAY IN NUMBERS", 512, 924, 2, WHITE, "center");
-  drawText(
-    "26 DEAD \u00b7 8 DEAD \u00b7 $42,000 \u00b7 600,000 \u00b7 FIRST SINCE 1961",
-    512,
-    950,
-    2,
-    GOLD,
-    "center",
-  );
+function main(): void {
+  draw();
+  const out = process.env.MAKEFUN_OUTPUT_DIR;
+  if (!out) throw new Error("MAKEFUN_OUTPUT_DIR is not set");
+  fs.mkdirSync(out, { recursive: true });
+  const png = encodePNG();
+  fs.writeFileSync(path.join(out, "entry.png"), png);
 }
 
-function render(): Buffer {
-  fillPaper();
-  drawMasthead();
-  drawLead();
-  fillRect(MARGIN, 500, CONTENT_W, 2, INK);
-  drawBriefs();
-  drawBottomStrip();
-  drawText("SUNDAY 6 DECEMBER 2026", 512, 996, 1, GREY, "center");
-  return encodePNG();
-}
-
-// ---------------------------------------------------------------- main
-
-const outDir = process.env.MAKEFUN_OUTPUT_DIR || "./out";
-fs.mkdirSync(outDir, { recursive: true });
-const png = render();
-const outPath = path.join(outDir, "entry.png");
-fs.writeFileSync(outPath, png);
-console.log(`wrote ${outPath} (${png.length} bytes)`);
+main();
